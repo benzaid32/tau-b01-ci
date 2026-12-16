@@ -1,0 +1,103 @@
+name: B01 design evidence
+
+on:
+  push:
+    branches: [bounty-01-v5-evidence]
+    paths:
+      - '.github/workflows/b01-evidence.yml'
+      - 'evidence/b01_v5/**'
+  workflow_dispatch:
+
+jobs:
+  host-model:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.15'
+      - name: Run host-model proof
+        working-directory: evidence/b01_v5
+        run: python host_model_proof.py
+      - name: Check settlement prototype artifacts
+        run: |
+          python -m pip install pytest py-ecc
+          python -m pytest -p no:asyncio evidence/b01_v5/settlement_prototype/test_settlement_prototype.py -q
+      - name: Regenerate public evidence
+        working-directory: evidence/b01_v5
+        run: python make_evidence.py
+      - name: Check generated evidence matches the branch
+        run: git diff --exit-code -- evidence/b01_v5/public
+      - name: Upload host-model result
+        uses: actions/upload-artifact@v4
+        with:
+          name: b01-host-model-${{ runner.os }}
+          path: |
+            evidence/b01_v5/host_model_results.json
+            evidence/b01_v5/host_model_run.txt
+
+  native-proof:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Install official Tau binding
+        run: python -m pip install tau-nanobind==0.8.6
+      - name: Run all native checks
+        working-directory: evidence/b01_v5
+        run: python proof.py --output-prefix ci_proof_
+      - name: Compare exact formulas and semantic results
+        working-directory: evidence/b01_v5
+        run: python verify_reproduction.py --prefix ci_proof_
+      - name: Run native two-of-three escrow checks
+        working-directory: evidence/b01_v5
+        run: python escrow_proof.py
+      - name: Run native output-uniqueness checks
+        working-directory: evidence/b01_v5
+        run: python uniqueness_proof.py
+      - name: Upload fresh native artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: b01-native-proof
+          path: |
+            evidence/b01_v5/ci_proof_results.json
+            evidence/b01_v5/ci_proof_checks.jsonl
+            evidence/b01_v5/ci_proof_evidence.md
+            evidence/b01_v5/escrow_results.json
+            evidence/b01_v5/escrow_text.md
+            evidence/b01_v5/uniqueness_results.json
+
+  native-stress:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
+      - name: Install official Tau binding
+        run: python -m pip install tau-nanobind==0.8.6
+      - name: Generate the original adversarial corpus
+        working-directory: evidence/b01_v5/stress
+        run: python stress_generator.py
+      - name: Run all fresh-process stress calls
+        working-directory: evidence/b01_v5/stress
+        run: python stress_runner.py --fresh --run-id direct-cold --timeout-seconds 25
+      - name: Validate stress artifacts
+        working-directory: evidence/b01_v5/stress
+        run: python stress_runner.py --report-only
+      - name: Upload fresh stress artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: b01-native-stress
+          path: |
+            evidence/b01_v5/stress/stress_corpus.json
+            evidence/b01_v5/stress/stress_results.jsonl
+            evidence/b01_v5/stress/stress_report.md
